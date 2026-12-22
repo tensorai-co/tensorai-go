@@ -1,14 +1,14 @@
 # TensorAI Go
 
-The Go library for the [TensorAI](https://tensorai.co) API: open models, paid by the token.
+The Go library for the [TensorAI](https://tensorai.co) API. It also works with your own server, or an engine on your computer.
 
-> **Coming soon.** The TensorAI API isn't open yet and this library isn't released, so the steps below don't work yet.
+> **Coming soon.** The TensorAI API isn't open yet, and this library has no release yet. Until then, you can use a copy of this repo with any other server.
 
 ```bash
 go get github.com/tensorai-co/tensorai-go
 ```
 
-Set your key, which the library finds by itself:
+Get a key from your TensorAI dashboard, then set it:
 
 ```bash
 export TENSORAI_API_KEY="your-key"
@@ -24,16 +24,15 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/responses"
 	"github.com/tensorai-co/tensorai-go"
 )
 
 func main() {
 	client := tensorai.NewClient()
-	response, err := client.Responses.New(context.Background(), responses.ResponseNewParams{
+
+	response, err := client.Responses.Create(context.Background(), tensorai.ResponseRequest{
 		Model: "qwen3.5-9b",
-		Input: responses.ResponseNewParamsInputUnion{OfString: openai.String("Write a haiku about the sea.")},
+		Input: "Write a haiku about the sea.",
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -42,23 +41,29 @@ func main() {
 }
 ```
 
-Requests and answers use the types from openai-go, as above.
-
 ## Stream the answer
 
 ```go
-stream := client.Responses.NewStreaming(ctx, params)
-for stream.Next() {
-	if event := stream.Current(); event.Type == "response.output_text.delta" {
+request := tensorai.ResponseRequest{Model: "qwen3.5-9b", Input: "Tell me a story."}
+for event, err := range client.Responses.Stream(ctx, request) {
+	if err != nil {
+		return err
+	}
+	if event.Type == "response.output_text.delta" {
 		fmt.Print(event.Delta)
 	}
 }
-if err := stream.Err(); err != nil {
-	log.Fatal(err)
-}
 ```
 
-Pass options to change the defaults, for example `tensorai.NewClient(option.WithMaxRetries(5))`.
+## Use any server
+
+The API follows the OpenAI API specification, and so do engines such as [vLLM](https://docs.vllm.ai) and [llama.cpp](https://github.com/ggml-org/llama.cpp). Give the client an address, with any domain and port:
+
+```go
+client := tensorai.NewClient(tensorai.WithBaseURL("http://localhost:8000/v1"))
+```
+
+Or set `TENSORAI_BASE_URL`. A local engine needs no key. If you've set one, it's sent to that address, so only use servers you trust.
 
 ## What works
 
@@ -66,31 +71,35 @@ Pass options to change the defaults, for example `tensorai.NewClient(option.With
 - **Chat completions**, with streaming, thinking, function calling and JSON
 - **The model list**
 
-The client only has these, so you can't call something the API doesn't support.
+Failed requests give a `*tensorai.Error`, with a `Status` and a `Code`. An answer that breaks the specification is an error too, so you never get half of one. You can also change `WithMaxRetries`, `WithHeader` and `WithHTTPClient`, and send options that only your server has with `Extra`. The [docs](https://tensorai.co/docs) cover the rest.
 
-The [docs](https://tensorai.co/docs) cover each of these.
-
-## Settings
-
-| Variable | What it does |
-|---|---|
-| `TENSORAI_API_KEY` | Your key |
-| `TENSORAI_BASE_URL` | Another address, for testing |
-
-If you use OpenAI too, your key and settings in `OPENAI_` variables aren't used, and are never sent to TensorAI.
-
-## About the OpenAI format
-
-This is TensorAI's own library. It isn't a fork of OpenAI's, and OpenAI doesn't make or endorse it. The TensorAI API uses the OpenAI format, which many companies share, and this library sends its requests with the open-source [openai-go](https://github.com/openai/openai-go) module.
+It needs Go 1.26 or newer. It uses no other packages. It's TensorAI's own library, not a fork of OpenAI's, and it never reads your `OPENAI_` settings.
 
 ## Test
-
-The tests talk to [tensorai-test-server](https://github.com/tensorai-co/tensorai-test-server), so they don't use a real key. Start it with `go run .` in its folder, then:
 
 ```bash
 go test .
 ```
 
+To test against a real model, start one with vLLM. This needs Linux and an NVIDIA GPU:
+
+```bash
+pip install vllm
+vllm serve Qwen/Qwen3.5-2B --max-model-len 8192 --reasoning-parser qwen3 --enable-auto-tool-choice --tool-call-parser qwen3_xml
+```
+
+On other computers, use llama.cpp:
+
+```bash
+llama-server -hf unsloth/Qwen3.5-2B-GGUF --port 8000 --jinja --ctx-size 32768 --reasoning-budget 400
+```
+
+Then, in another terminal:
+
+```bash
+TENSORAI_BASE_URL=http://localhost:8000/v1 go test -run EndToEnd -v .
+```
+
 ## License
 
-Apache 2.0
+MIT
